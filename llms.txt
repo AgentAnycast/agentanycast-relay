@@ -48,4 +48,4 @@ gRPC service for anycast discovery. Agents register their skills; peers query to
 
 - [agentanycast](https://github.com/AgentAnycast/agentanycast): Documentation hub
 - [agentanycast-node](https://github.com/AgentAnycast/agentanycast-node): Go daemon (connects to relay)
-- [agentanycast-proto](https://github.com/AgentAnycast/agentanycast-proto): Protobuf definitions (registry_service.proto)
+- [agentanycast/proto](https://github.com/AgentAnycast/agentanycast/tree/main/proto): Protobuf definitions (registry_service.proto)

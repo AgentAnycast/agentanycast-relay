@@ -120,6 +120,53 @@ func TestLoadOrGenerateKey_UnreadablePath_ReturnsError(t *testing.T) {
 	}
 }
 
+func TestShortAndCustomKeyPaths(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, path := range []string{"k", "nested/a", "state/identity.key"} {
+		key, err := loadOrGenerateKey(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := loadOrGenerateKey(path)
+		if err != nil || !key.Equals(reopened) {
+			t.Fatalf("key at %s did not persist: %v", path, err)
+		}
+	}
+	if _, err := os.Stat("state/identity"); !os.IsNotExist(err) {
+		t.Fatal("unexpected directory derived from file name")
+	}
+	if err := os.Symlink("missing-parent/key", "dangling"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadOrGenerateKey("dangling"); err == nil {
+		t.Fatal("started with an unpersisted key")
+	}
+}
+
+func TestConcurrentRelayIdentity(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "relay.key")
+	results := make(chan crypto.PrivKey, 12)
+	for range cap(results) {
+		go func() {
+			key, err := loadOrGenerateKey(path)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- key
+		}()
+	}
+	first := <-results
+	for i := 1; i < cap(results); i++ {
+		if key := <-results; first == nil || key == nil || !first.Equals(key) {
+			t.Error("different identities for a shared path")
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected key directory after startup: %v %v", entries, err)
+	}
+}
+
 // ── QUIC address derivation tests ───────────────────────────────────
 
 func TestQUICAddressDerivation(t *testing.T) {

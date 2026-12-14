@@ -1,30 +1,38 @@
 # AgentAnycast Relay
 
-**Production-ready relay server for AgentAnycast P2P networks.**
+**Self-hosted relay for AgentAnycast peers.**
 
 [![CI](https://github.com/AgentAnycast/agentanycast-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/AgentAnycast/agentanycast-relay/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/agentanycast/relay)
 [![License](https://img.shields.io/badge/License-FSL--1.1--ALv2-blue)](LICENSE)
 
-The relay bridges agents across different networks when direct connections are not possible. It provides circuit relay, skill-based discovery, multi-relay federation, and a web dashboard -- all deployable in 30 seconds.
+The relay bridges agents across different networks when direct connections are not possible. It provides circuit relay, skill-based discovery, multi-relay federation, and a web dashboard.
 
-> **Privacy by design.** The relay cannot read your traffic -- all communication is end-to-end encrypted with NaCl box. It only forwards opaque encrypted bytes.
+> **Visibility.** The relay forwards encrypted peer traffic and observes circuit metadata, including peer identities and traffic volume. The optional registry processes the capability information that peers register with it.
 
-> **On a local network, you don't need a relay at all.** Agents discover each other via mDNS automatically.
+> Direct connections can work without a relay when the network permits them. Native discovery via mDNS depends on local multicast support.
 
-## Deploy in 30 Seconds
+## Deploy from a workspace
+
+Use sibling checkouts of [the main repository](https://github.com/AgentAnycast/agentanycast) and this relay repository. Install Buf 1.76.0 and Docker Compose.
+The image builds the dashboard and reads generated Go files from the main
+checkout. The archived proto repository is not required. New data volumes
+inherit a private directory owned by the relay user. If an existing mount is
+unwritable, stop the relay, back up the key and restore access for that user
+before restarting. Preserve the original key and verify the peer ID.
 
 ```bash
-git clone https://github.com/AgentAnycast/agentanycast-relay.git
+# Start in a dedicated parent directory with both source checkouts.
+(cd agentanycast/proto && buf generate --template buf.gen.go.yaml)
 cd agentanycast-relay
-docker-compose up -d
+docker compose up -d --build
 ```
 
 Then give your agents the relay address from the logs:
 
 ```bash
-docker-compose logs relay
+docker compose logs relay
 # Look for: RELAY_ADDR=/ip4/<YOUR_IP>/tcp/4001/p2p/12D3KooW...
 
 export AGENTANYCAST_BOOTSTRAP_PEERS="/ip4/<YOUR_IP>/tcp/4001/p2p/12D3KooW..."
@@ -33,8 +41,10 @@ export AGENTANYCAST_BOOTSTRAP_PEERS="/ip4/<YOUR_IP>/tcp/4001/p2p/12D3KooW..."
 ### From Source
 
 ```bash
-go build -o relay ./cmd/relay
-./relay --listen /ip4/0.0.0.0/tcp/4001 --key ./relay.key
+# From the relay checkout, with Go 1.25, Node.js 22 and npm
+(cd ../agentanycast/proto && buf generate --template buf.gen.go.yaml)
+make build
+./agentanycast-relay --listen /ip4/0.0.0.0/tcp/4001 --key ./relay.key
 ```
 
 ## Features
@@ -62,16 +72,25 @@ Agent A (behind NAT)                              Agent B (behind NAT)
    Agent A <--- direct ---> Agent B    (if hole punch succeeds)
 ```
 
-## Hosting Recommendations
+## Self-hosting for paired HTTP services
 
-| Platform | Cost | Notes |
-|---|---|---|
-| **Oracle Cloud Free Tier** | **$0/forever** | 4 ARM cores, 24 GB RAM -- more than enough |
-| Fly.io | $0 (free tier) | 3 shared VMs |
-| DigitalOcean | $4/mo | Basic droplet |
-| Any VPS with public IP | Varies | Ensure ports 4001, 50052, 8081, 9090 are open |
+Start with the local rehearsal below. Choose an address reachable by both peers for deployment. Restrict access to the intended network. The service owner's pairing rules govern the exported service. The relay's own bandwidth is available to peers that can use the relay.
 
-> **Important:** Always use `--key` with a persistent path so your relay's Peer ID survives restarts. If the Peer ID changes, all agents need to update their bootstrap configuration.
+```sh
+umask 077
+mkdir -p "$HOME/.agentanycast-relay"
+./relay --listen /ip4/127.0.0.1/tcp/4001 \
+  --key "$HOME/.agentanycast-relay/identity.key" \
+  --registry-listen 127.0.0.1:0 --api-listen= --mcp-listen= \
+  --metrics-listen 127.0.0.1:9090
+```
+
+Use a private directory on a filesystem that supports hard links for first-time key creation. With an explicit key path, this build stops on a persistence error. Omitting the path creates a new temporary identity on each start.
+
+1. From the relay host, run `curl -fsS http://127.0.0.1:9090/health`. Check the JSON status and match `peer_id` against the identity in `RELAY_ADDR`. Only the relay transport needs to be reachable by the two peers. The registry uses a local ephemeral port in this configuration.
+2. Verify a fresh reservation at the owner and check the reported `byte_limit` and duration. Test a permitted operation and a denied one. A healthy relay alone cannot verify task access.
+3. If sustained traffic reaches the circuit budget, estimate the total bytes across streams in each direction. A private deployment can opt into `--circuit-bytes 4194304` for a 4 MiB budget per direction. Keep the default on an unassessed network. A connection error during submission calls for a status check with the original service.
+4. For upgrades, retain the previous binary and flags, protect a backup of the identity key and stop the old instance before starting the new one. Verify the same peer ID, a fresh reservation and the intended limits. To roll back, stop the new instance and restore the old binary and its original flags with the same key. Older builds may reject the new flag. Plan for interrupted circuits during either switch.
 
 ## CLI Flags
 
@@ -80,6 +99,7 @@ Agent A (behind NAT)                              Agent B (behind NAT)
 | `--listen` | `/ip4/0.0.0.0/tcp/4001` | Multiaddr to listen on |
 | `--key` | (in-memory) | Path to persistent identity key |
 | `--max-reservations` | `128` | Max concurrent relay reservations |
+| `--circuit-bytes` | `131072` | Positive byte budget per direction for an entire circuit, shared by its streams. Larger values increase bandwidth exposure. Size this explicitly on a private relay. The circuit time limit still applies. |
 | `--registry-listen` | `:50052` | gRPC address for skill registry |
 | `--registry-ttl` | `30s` | Skill registration TTL |
 | `--enable-webtransport` | `false` | Enable WebTransport (QUIC-based) |
@@ -187,15 +207,16 @@ A pre-built Grafana dashboard is included in `deploy/grafana/` for visualizing c
 | Limit | Value | Description |
 |---|---|---|
 | Duration | 2 min | Max duration of a single relayed connection |
-| Data | 128 KiB | Max data transferred per relayed connection |
+| Data | 128 KiB | Max data in each direction of a relayed connection |
+| Reservation TTL | 1 hour | Duration of a new or renewed reservation |
 | Reservations | 128 | Max concurrent relay reservations |
-| Circuits | 16 | Max concurrent active relay circuits |
-| Per peer | 4 | Max reservations per peer |
+| Circuits | 16 | Max concurrent circuits per peer |
+| Per peer | 1 | Active reservation per peer |
 | Per IP | 8 | Max reservations per IP address |
 
 ## Disclaimer
 
-This software is provided "as is", without warranty of any kind. The relay forwards end-to-end encrypted traffic without the ability to inspect, decrypt, or store content.
+This software is provided "as is", without warranty of any kind. The relay handles circuit metadata. Review its network exposure, registry and log retention before use.
 
 ## License
 

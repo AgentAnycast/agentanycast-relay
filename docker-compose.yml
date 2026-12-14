@@ -1,6 +1,8 @@
 services:
   relay:
-    build: .
+    build:
+      context: ..
+      dockerfile: agentanycast-relay/Dockerfile
     ports:
       - "4001:4001/tcp"
       - "4001:4001/udp"

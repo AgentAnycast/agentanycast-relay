@@ -9,30 +9,51 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: agentanycast-relay
+
 jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: agentanycast-relay/go.mod
+          cache-dependency-path: agentanycast-relay/go.sum
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: make build-web
       - uses: golangci/golangci-lint-action@v6
         with:
           version: latest
+          working-directory: agentanycast-relay
 
   vet:
     name: Go Vet
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: agentanycast-relay/go.mod
+          cache-dependency-path: agentanycast-relay/go.sum
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: make build-web
 
       - name: Go vet
         run: go vet ./...
@@ -42,11 +63,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: agentanycast-relay/go.mod
+          cache-dependency-path: agentanycast-relay/go.sum
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: make build-web
 
       - name: Run unit tests
         run: go test -short -race -count=1 ./...
@@ -57,11 +86,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: agentanycast-relay/go.mod
+          cache-dependency-path: agentanycast-relay/go.sum
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: make build-web
 
       - name: Build relay binary
         env:
@@ -76,11 +113,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: agentanycast-relay/go.mod
+          cache-dependency-path: agentanycast-relay/go.sum
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: make build-web
 
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -93,11 +138,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: agentanycast-relay/go.mod
+          cache-dependency-path: agentanycast-relay/go.sum
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: make build-web
 
       - name: Build binary
         env:
@@ -109,6 +162,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: agentanycast-relay
+      - uses: ./agentanycast-relay/.github/actions/prepare-rpc
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -117,6 +173,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: agentanycast-relay/Dockerfile
           push: false
           tags: agentanycast-relay:test
           cache-from: type=gha

@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -49,14 +50,16 @@ import (
 var version = "dev"
 
 func main() {
+	resources := relay.DefaultResources()
 	var (
-		flagListenAddr      = flag.String("listen", "/ip4/0.0.0.0/tcp/4001", "listen multiaddr")
-		flagKeyPath         = flag.String("key", "", "path to persistent identity key")
-		flagMaxReservations = flag.Int("max-reservations", 128, "max concurrent relay reservations")
-		flagLogLevel        = flag.String("log-level", "info", "log level (debug/info/warn/error)")
-		flagRegistryListen  = flag.String("registry-listen", ":50052", "gRPC listen address for Skill Registry")
-		flagRegistryTTL     = flag.Duration("registry-ttl", 30*time.Second, "skill registration TTL")
-		flagEnableWebTransport = flag.Bool("enable-webtransport", false, "enable WebTransport (QUIC-based, browser-compatible)")
+		flagListenAddr             = flag.String("listen", "/ip4/0.0.0.0/tcp/4001", "listen multiaddr")
+		flagKeyPath                = flag.String("key", "", "path to persistent identity key")
+		flagMaxReservations        = flag.Int("max-reservations", 128, "max concurrent relay reservations")
+		flagCircuitBytes           = flag.Int64("circuit-bytes", resources.Limit.Data, "maximum bytes per direction per relay circuit")
+		flagLogLevel               = flag.String("log-level", "info", "log level (debug/info/warn/error)")
+		flagRegistryListen         = flag.String("registry-listen", ":50052", "gRPC listen address for Skill Registry")
+		flagRegistryTTL            = flag.Duration("registry-ttl", 30*time.Second, "skill registration TTL")
+		flagEnableWebTransport     = flag.Bool("enable-webtransport", false, "enable WebTransport (QUIC-based, browser-compatible)")
 		flagMCPListen              = flag.String("mcp-listen", ":8080", "MCP Streamable HTTP listen address (empty to disable)")
 		flagMetricsListen          = flag.String("metrics-listen", ":9090", "health/metrics HTTP listen address (empty to disable)")
 		flagAPIListen              = flag.String("api-listen", ":8081", "REST API listen address for agent directory (empty to disable)")
@@ -72,6 +75,12 @@ func main() {
 		fmt.Println("agentanycast-relay", version)
 		os.Exit(0)
 	}
+
+	if *flagCircuitBytes <= 0 {
+		fmt.Fprintln(os.Stderr, "circuit-bytes must be positive")
+		os.Exit(2)
+	}
+	resources.Limit.Data = *flagCircuitBytes
 
 	// ── Logger ───────────────────────────────────────────────
 	logLevel := slog.LevelInfo
@@ -160,19 +169,11 @@ func main() {
 	defer h.Close()
 
 	// ── Enable Circuit Relay v2 ──────────────────────────────
-	_, err = relay.New(h,
-		relay.WithResources(relay.Resources{
-			Limit: &relay.RelayLimit{
-				Duration: 2 * time.Minute,
-				Data:     1 << 17, // 128 KiB
-			},
-			MaxReservations:        *flagMaxReservations,
-			MaxCircuits:            16,
-			BufferSize:             4096,
-			MaxReservationsPerPeer: 4,
-			MaxReservationsPerIP:   8,
-		}),
-	)
+	// WithResources replaces the complete struct. Keep defaults such as
+	// ReservationTTL and the ASN quota when customizing individual limits.
+	resources.MaxReservations = *flagMaxReservations
+	resources.BufferSize = 4096
+	_, err = relay.New(h, relay.WithResources(resources))
 	if err != nil {
 		logger.Error("failed to enable relay", "error", err)
 		os.Exit(1)
@@ -398,17 +399,45 @@ func loadOrGenerateKey(path string) (crypto.PrivKey, error) {
 			if err != nil {
 				return nil, fmt.Errorf("marshal private key: %w", err)
 			}
-			dir := path[:len(path)-len("/key")]
-			if mkErr := os.MkdirAll(dir, 0700); mkErr != nil {
-				slog.Warn("failed to create key directory", "dir", dir, "error", mkErr)
-			}
-			if wErr := os.WriteFile(path, raw, 0600); wErr != nil {
-				slog.Warn("failed to persist identity key", "path", path, "error", wErr)
-			}
-			return priv, nil
+			return publishKey(path, priv, raw)
 		}
 		return nil, err
 	}
 
 	return crypto.UnmarshalPrivateKey(data)
+}
+
+// Publish a complete key without overwriting another first start's identity.
+// If persistence was requested, never silently serve under a temporary ID.
+func publishKey(path string, key crypto.PrivKey, raw []byte) (crypto.PrivKey, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, fmt.Errorf("create relay key directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".relay-key-*")
+	if err != nil {
+		return nil, fmt.Errorf("create relay key: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(raw); err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return nil, fmt.Errorf("persist relay key: %w", err)
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if !os.IsExist(err) {
+			return nil, fmt.Errorf("publish relay key: %w", err)
+		}
+		existing, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		return crypto.UnmarshalPrivateKey(existing)
+	}
+	return key, nil
 }
