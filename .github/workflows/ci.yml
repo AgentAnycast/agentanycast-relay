@@ -31,9 +31,9 @@ jobs:
         with:
           node-version: "22"
       - run: make build-web
-      - uses: golangci/golangci-lint-action@v6
+      - uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.16.0
           working-directory: agentanycast-relay
 
   vet:
